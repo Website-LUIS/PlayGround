@@ -14,36 +14,105 @@ app.prepend(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xbfd8c4,0x3f3826,1.8); scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xfff1ca,3.1); sun.position.set(-100,140,-60); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-160;sun.shadow.camera.right=160;sun.shadow.camera.top=160;sun.shadow.camera.bottom=-160; scene.add(sun);
 
-// Terrain
-const terrainGeo=new THREE.PlaneGeometry(420,420,96,96); terrainGeo.rotateX(-Math.PI/2);
+// Terrain — high-detail, procedurally textured island ground
+const terrainGeo=new THREE.PlaneGeometry(420,420,160,160); terrainGeo.rotateX(-Math.PI/2);
 const pos=terrainGeo.attributes.position;
-function islandHeight(x,z){const r=Math.sqrt(x*x+z*z); let h=-4+18*(1-Math.pow(r/210,1.35)); h+=Math.sin(x*.035)*2+Math.cos(z*.048)*1.7+Math.sin((x+z)*.08)*.7; if(r>155) h-= (r-155)*.12; return h}
-for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);pos.setY(i,islandHeight(x,z))} pos.needsUpdate=true; terrainGeo.computeVertexNormals();
-const terrain=new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({color:0x526348,roughness:.95,vertexColors:false}));terrain.receiveShadow=true;terrain.castShadow=true;scene.add(terrain);
+function islandHeight(x,z){const r=Math.sqrt(x*x+z*z);let shape=Math.pow(r/210,1.28);let h=-5+20*(1-shape);h+=Math.sin(x*.028)*2.4+Math.cos(z*.034)*2+Math.sin((x+z)*.065)*.55;if(r>145)h-= (r-145)*.12;return h}
+for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);pos.setY(i,islandHeight(x,z))}pos.needsUpdate=true;terrainGeo.computeVertexNormals();
+const groundCanvas=document.createElement('canvas');groundCanvas.width=groundCanvas.height=512;const gctx=groundCanvas.getContext('2d');gctx.fillStyle='#526b3c';gctx.fillRect(0,0,512,512);
+for(let i=0;i<18000;i++){const v=70+Math.random()*85;gctx.fillStyle=`rgba(${v*.65},${v},${v*.38},${.12+Math.random()*.25})`;const s=1+Math.random()*4;gctx.fillRect(Math.random()*512,Math.random()*512,s,s)}
+const groundTex=new THREE.CanvasTexture(groundCanvas);groundTex.wrapS=groundTex.wrapT=THREE.RepeatWrapping;groundTex.repeat.set(28,28);groundTex.colorSpace=THREE.SRGBColorSpace;
+const terrain=new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({map:groundTex,roughness:.88,metalness:.02}));terrain.receiveShadow=true;terrain.castShadow=true;scene.add(terrain);
 
-// Sandy beach undercoat
-const beachGeo=new THREE.RingGeometry(138,210,64); beachGeo.rotateX(-Math.PI/2); beachGeo.translate(0,-1.2,0); const beach=new THREE.Mesh(beachGeo,new THREE.MeshStandardMaterial({color:0x938d69,roughness:.9,side:THREE.DoubleSide}));beach.receiveShadow=true;scene.add(beach);
+// Natural pale beach belt
+const beachGeo=new THREE.RingGeometry(138,205,128);beachGeo.rotateX(-Math.PI/2);const beachCanvas=document.createElement('canvas');beachCanvas.width=beachCanvas.height=128;const bctx=beachCanvas.getContext('2d');bctx.fillStyle='#b9ad7d';bctx.fillRect(0,0,128,128);for(let i=0;i<3500;i++){const v=150+Math.random()*70;bctx.fillStyle=`rgb(${v},${v*.93},${v*.68})`;bctx.fillRect(Math.random()*128,Math.random()*128,1+Math.random()*2,1+Math.random()*2)}const beachTex=new THREE.CanvasTexture(beachCanvas);beachTex.wrapS=beachTex.wrapT=THREE.RepeatWrapping;beachTex.repeat.set(16,16);const beach=new THREE.Mesh(beachGeo,new THREE.MeshStandardMaterial({map:beachTex,roughness:.96,side:THREE.DoubleSide}));beach.position.y=-.8;beach.receiveShadow=true;scene.add(beach);
+const foam=new THREE.Mesh(new THREE.RingGeometry(137,145,128),new THREE.MeshBasicMaterial({color:0xdde9db,transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false}));foam.rotation.x=-Math.PI/2;foam.position.y=-.55;scene.add(foam);
 
-// Ocean
-const oceanGeo=new THREE.PlaneGeometry(1800,1800,110,110); oceanGeo.rotateX(-Math.PI/2); const ocean=new THREE.Mesh(oceanGeo,new THREE.MeshPhysicalMaterial({color:0x1e6268,roughness:.18,metalness:.15,transparent:true,opacity:.92,clearcoat:.7,clearcoatRoughness:.12,side:THREE.DoubleSide}));ocean.position.y=-1.5;scene.add(ocean);
+// Turquoise animated ocean
+const oceanGeo=new THREE.PlaneGeometry(1800,1800,180,180);oceanGeo.rotateX(-Math.PI/2);
+const ocean=new THREE.Mesh(
+  oceanGeo,
+  new THREE.ShaderMaterial({
+    transparent:true,
+    side:THREE.DoubleSide,
+    uniforms:{time:{value:0},sunDir:{value:new THREE.Vector3(-.6,.8,-.2).normalize()}},
+    vertexShader:`
+      uniform float time;
+      varying vec3 vWorld;
+      varying float vWave;
+      void main(){
+        vec3 p=position;
+        float wave=sin(p.x*.018+time*.85)*.22+cos(p.z*.024+time*.65)*.18;
+        wave+=sin(p.x*.055+time)*.08+cos(p.z*.07-time*.7)*.06;
+        p.y+=wave;
+        vWave=wave;
+        vec4 wp=modelMatrix*vec4(p,1.0);
+        vWorld=wp.xyz;
+        gl_Position=projectionMatrix*viewMatrix*wp;
+      }
+    `,
+    fragmentShader:`
+      uniform float time;
+      uniform vec3 sunDir;
+      varying vec3 vWorld;
+      varying float vWave;
+      float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      void main(){
+        vec2 uv=vWorld.xz*.012;
+        float n=hash(floor(uv*25.0+time*.2));
+        float sparkle=smoothstep(.92,1.0,n)*.22;
+        vec3 deep=vec3(.018,.25,.29);
+        vec3 shallow=vec3(.08,.58,.57);
+        float fresnel=smoothstep(-.5,1.0,vWave)*.15;
+        vec3 color=mix(deep,shallow,vWave*.35+.25)+sparkle+fresnel*vec3(.35,.55,.5);
+        gl_FragColor=vec4(color,.94);
+      }
+    `
+  })
+);
+ocean.position.y=-1.35;
+scene.add(ocean);
 
-// Sky dome gradient via large sphere
-const sky=new THREE.Mesh(new THREE.SphereGeometry(900,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,uniforms:{top:{value:new THREE.Color(0x557a79)},bottom:{value:new THREE.Color(0xc9c2a4)}},vertexShader:'varying vec3 v;void main(){v=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',fragmentShader:'uniform vec3 top;uniform vec3 bottom;varying vec3 v;void main(){float m=smoothstep(-.15,.7,v.y);gl_FragColor=vec4(mix(bottom,top,m),1.0);}'}));scene.add(sky);
+// Cloud-high blue sky
+const sky=new THREE.Mesh(new THREE.SphereGeometry(900,48,32),new THREE.ShaderMaterial({side:THREE.BackSide,uniforms:{top:{value:new THREE.Color(0x2d75b5)},horizon:{value:new THREE.Color(0xb9d9e3)},sun:{value:new THREE.Color(0xffefd0)}},vertexShader:'varying vec3 v;void main(){v=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',fragmentShader:'uniform vec3 top;uniform vec3 horizon;uniform vec3 sun;varying vec3 v;void main(){float m=smoothstep(-.12,.75,v.y);vec3 c=mix(horizon,top,m);float glow=pow(max(dot(normalize(v),normalize(vec3(-.45,.55,-.7))),0.0),48.0);c+=sun*glow*.7;gl_FragColor=vec4(c,1.0);}'}));scene.add(sky);
 
-// trees
-const trunkMat=new THREE.MeshStandardMaterial({color:0x51422c,roughness:.9}); const leafMat=new THREE.MeshStandardMaterial({color:0x29472f,roughness:.86});
-const trunks=new THREE.InstancedMesh(new THREE.CylinderGeometry(.32,0.55,5,6),trunkMat,180); const crowns=new THREE.InstancedMesh(new THREE.ConeGeometry(3.2,7,7),leafMat,180);
+// Dense tropical forest — varied canopies, trunks and undergrowth
 let seed=28;function rnd(){seed=(seed*16807)%2147483647;return(seed-1)/2147483646}
+const trunkMat=new THREE.MeshStandardMaterial({color:0x59462e,roughness:.82});
+const leafMat=new THREE.MeshStandardMaterial({color:0x315c32,roughness:.78,side:THREE.DoubleSide});
+const leafMat2=new THREE.MeshStandardMaterial({color:0x5d7735,roughness:.86,side:THREE.DoubleSide});
+const trunks=new THREE.InstancedMesh(new THREE.CylinderGeometry(.22,.48,6,8),trunkMat,240);
+const crowns=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.6,2),leafMat,240);
+const crownLights=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.7,1),leafMat2,240);
 const dummy=new THREE.Object3D();let ti=0;
-for(let i=0;i<220&&ti<180;i++){let x=(rnd()-.5)*300,z=(rnd()-.5)*300,r=Math.sqrt(x*x+z*z);if(r<55||r>160||Math.abs(z)>145)continue;let y=islandHeight(x,z);if(y<3)continue;dummy.position.set(x,y+2.5,z);dummy.rotation.y=rnd()*6;dummy.scale.set(.7+rnd*.8,1+rnd*.7,.7+rnd*.8);dummy.updateMatrix();trunks.setMatrixAt(ti,dummy.matrix);dummy.position.y=y+6.6;dummy.updateMatrix();crowns.setMatrixAt(ti,dummy.matrix);ti++}
-trunks.count=ti;crowns.count=ti;trunks.castShadow=crowns.castShadow=true;trunks.receiveShadow=crowns.receiveShadow=true;scene.add(trunks,crowns);
+for(let i=0;i<500&&ti<240;i++){let x=(rnd()-.5)*290,z=(rnd()-.5)*290,r=Math.sqrt(x*x+z*z);if(r<38||r>158||Math.abs(z)>140)continue;let y=islandHeight(x,z);if(y<2.5)continue;let s=.75+rnd()*1.05;
+dummy.position.set(x,y+3.0*s,z);dummy.rotation.set(0,rnd()*6.28,0);dummy.scale.set(s,1.15*s,s);dummy.updateMatrix();trunks.setMatrixAt(ti,dummy.matrix);
+dummy.position.set(x+(rnd()-.5)*.7,y+7.1*s,z+(rnd()-.5)*.7);dummy.scale.set(s*1.15,1.05*s,s*1.15);dummy.updateMatrix();crowns.setMatrixAt(ti,dummy.matrix);
+dummy.position.set(x+(rnd()-.5)*2.4,y+9.0*s,z+(rnd()-.5)*2.4);dummy.scale.set(s*.72,s*.55,s*.72);dummy.updateMatrix();crownLights.setMatrixAt(ti,dummy.matrix);ti++}
+trunks.count=crowns.count=crownLights.count=ti;trunks.castShadow=crowns.castShadow=crownLights.castShadow=true;trunks.receiveShadow=crowns.receiveShadow=crownLights.receiveShadow=true;scene.add(trunks,crowns,crownLights);
+
+// Dense grass — tens of thousands of soft, wind-responsive blades
+const grassGeo=new THREE.PlaneGeometry(.055,.72,1,3);grassGeo.translate(0,.36,0);
+const grassMat=new THREE.MeshStandardMaterial({color:0x66843a,roughness:.82,side:THREE.DoubleSide,alphaTest:.1});
+const grass=new THREE.InstancedMesh(grassGeo,grassMat,12000);
+let gi=0;for(let i=0;i<15000&&gi<12000;i++){let x=(rnd()-.5)*290,z=(rnd()-.5)*290,r=Math.sqrt(x*x+z*z);if(r<48||r>155||islandHeight(x,z)<2)continue;let y=islandHeight(x,z);dummy.position.set(x,y,z);dummy.rotation.set(0,rnd()*6.28,(rnd()-.5)*.12);let s=.65+rnd()*1.15;dummy.scale.set(s,s*(.8+rnd()*.8),s);dummy.updateMatrix();grass.setMatrixAt(gi++,dummy.matrix)}grass.count=gi;grass.receiveShadow=true;scene.add(grass);
+
+// Bushes and flowering ground cover
+const bushMat=new THREE.MeshStandardMaterial({color:0x3e652e,roughness:.9});
+const flowerColors=[0xf2d54b,0xe79aa4,0xf1eee0,0x8fb9dc];
+for(let i=0;i<520;i++){let x=(rnd()-.5)*270,z=(rnd()-.5)*270,r=Math.sqrt(x*x+z*z);if(r<45||r>150||islandHeight(x,z)<2)continue;let y=islandHeight(x,z);if(i%4===0){let f=new THREE.Mesh(new THREE.IcosahedronGeometry(.14,1),new THREE.MeshStandardMaterial({color:flowerColors[i%flowerColors.length],roughness:.8}));f.position.set(x,y+.18,z);f.scale.y=.55;scene.add(f)}else{let b=new THREE.Mesh(new THREE.IcosahedronGeometry(.55+rnd()*.55,1),bushMat);b.position.set(x,y+.32,z);b.scale.y=.65+rnd()*.35;b.castShadow=b.receiveShadow=true;scene.add(b)}}
 
 // rocks
 const rockMat=new THREE.MeshStandardMaterial({color:0x66665a,roughness:.94});for(let i=0;i<90;i++){let x=(rnd()-.5)*270,z=(rnd()-.5)*270,r=Math.sqrt(x*x+z*z);if(r>178)continue;let m=new THREE.Mesh(new THREE.DodecahedronGeometry(.5+rnd()*2.2,0),rockMat);m.position.set(x,islandHeight(x,z)+.2,z);m.scale.y=.5+rnd();m.rotation.set(rnd()*2,rnd()*6,rnd());m.castShadow=m.receiveShadow=true;scene.add(m)}
 
-// palms around beach
-const palmMat=new THREE.MeshStandardMaterial({color:0x6f4f2d,roughness:.9});const palmLeaf=new THREE.MeshStandardMaterial({color:0x3d713f,roughness:.8,side:THREE.DoubleSide});
-for(let i=0;i<38;i++){let a=rnd()*Math.PI*2,r=112+rnd()*23,x=Math.cos(a)*r,z=Math.sin(a)*r,y=islandHeight(x,z);let palm=new THREE.Group();for(let k=0;k<7;k++){let seg=new THREE.Mesh(new THREE.CylinderGeometry(.25,.38,1.8,7),palmMat);seg.position.set(Math.sin(k*.12)*k*.12,k*1.65,0);seg.rotation.z=-.12;seg.castShadow=true;palm.add(seg)}for(let k=0;k<8;k++){let fr=new THREE.Mesh(new THREE.SphereGeometry(.12,5,4),palmLeaf);fr.scale.set(3.8,.08,.8);let a2=k*Math.PI/4;fr.position.set(Math.cos(a2)*2.5,11.7,Math.sin(a2)*2.5);fr.rotation.z=a2*.2;fr.rotation.y=-a2;fr.castShadow=true;palm.add(fr)}palm.position.set(x,y,z);palm.rotation.y=rnd()*6;palm.scale.setScalar(.8+rnd()*.5);scene.add(palm)}
+// Detailed curved tropical palms with segmented trunks and broad fronds
+const palmMat=new THREE.MeshStandardMaterial({color:0x765332,roughness:.88});
+const palmLeaf=new THREE.MeshStandardMaterial({color:0x2d7041,roughness:.72,side:THREE.DoubleSide});
+for(let i=0;i<54;i++){let a=rnd()*Math.PI*2,r=108+rnd()*38,x=Math.cos(a)*r,z=Math.sin(a)*r,y=islandHeight(x,z);if(y>16)continue;let palm=new THREE.Group();
+for(let k=0;k<10;k++){let seg=new THREE.Mesh(new THREE.CylinderGeometry(.26+k*.012,.34+k*.012,1.55,9),palmMat);let lean=k*.08;seg.position.set(Math.sin(lean)*k*.11,k*1.42,Math.cos(lean)*k*.025);seg.rotation.z=-.13+rnd()*.025;seg.rotation.y=rnd()*.08;seg.castShadow=true;palm.add(seg)}
+for(let k=0;k<12;k++){let leaf=new THREE.Mesh(new THREE.ConeGeometry(.72,5.8,5),palmLeaf);let aa=k*Math.PI*2/12;leaf.position.set(Math.cos(aa)*1.9,14.2,Math.sin(aa)*1.9);leaf.rotation.z=Math.PI/2-.48;leaf.rotation.y=-aa;leaf.scale.set(.75,.55,1.15);leaf.castShadow=true;palm.add(leaf)}
+for(let k=0;k<5;k++){let coc=new THREE.Mesh(new THREE.IcosahedronGeometry(.34,1),new THREE.MeshStandardMaterial({color:0x7b6538,roughness:.9}));let aa=k*Math.PI*2/5;coc.position.set(Math.cos(aa)*.72,13.7,Math.sin(aa)*.72);coc.castShadow=true;palm.add(coc)}
+palm.position.set(x,y,z);palm.rotation.y=rnd()*6;palm.scale.setScalar(.78+rnd()*.42);scene.add(palm)}
 
 // Plane wreck
 const wreck=new THREE.Group();const fus=new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.5,12,10),new THREE.MeshStandardMaterial({color:0xaaa697,roughness:.72,metalness:.18}));fus.rotation.z=Math.PI/2;fus.rotation.y=.2;fus.position.y=3;wreck.add(fus);const wing=new THREE.Mesh(new THREE.BoxGeometry(11,.18,4),new THREE.MeshStandardMaterial({color:0x898777,roughness:.7,metalness:.22}));wing.rotation.y=.2;wing.position.set(-1,3,-.5);wreck.add(wing);const fireMat=new THREE.MeshBasicMaterial({color:0xff7b31,transparent:true,opacity:.85});for(let i=0;i<12;i++){let f=new THREE.Mesh(new THREE.SphereGeometry(.25+rnd()*.55,6,4),fireMat);f.position.set(rnd()*9-5,1.3+rnd()*2,rnd()*5-2);wreck.add(f)}wreck.position.set(-18,islandHeight(-18,18)+.5,18);wreck.rotation.y=-.55;scene.add(wreck);
@@ -54,8 +123,8 @@ for(let i=0;i<4;i++){let p=[[-64,-55],[62,-70],[128,25],[-120,70]][i];let cabin=
 // Animals — boars/deer
 const animals=[];const animalMat=new THREE.MeshStandardMaterial({color:0x4b3a29,roughness:.9});for(let i=0;i<8;i++){let g=new THREE.Group();let body=new THREE.Mesh(new THREE.DodecahedronGeometry(1.2,1),animalMat);body.scale.set(1.5,.8,.9);body.position.y=1.1;g.add(body);let head=new THREE.Mesh(new THREE.DodecahedronGeometry(.65,0),animalMat);head.position.set(1.5,.9,0);g.add(head);let x=-35+rnd()*100,z=-20+rnd()*90,gx=g;gx.position.set(x,islandHeight(x,z),z);gx.userData={vx:(rnd()-.5)*.05,vz:(rnd()-.5)*.05};scene.add(gx);animals.push(gx)}
 
-// clouds
-const cloudMat=new THREE.MeshStandardMaterial({color:0xd8ddd2,transparent:true,opacity:.36,roughness:1,depthWrite:false});const clouds=[];for(let c=0;c<15;c++){let cloud=new THREE.Group();for(let j=0;j<5;j++){let p=new THREE.Mesh(new THREE.SphereGeometry(5+rnd()*7,8,6),cloudMat);p.position.set(j*7,rnd()*3,rnd()*4);p.scale.y=.35;cloud.add(p)}cloud.position.set((rnd()-.5)*600,75+rnd()*30,(rnd()-.5)*500);scene.add(cloud);clouds.push(cloud)}
+// Soft, high-altitude volumetric-style clouds
+const cloudMat=new THREE.MeshStandardMaterial({color:0xf1f3ed,transparent:true,opacity:.58,roughness:1,depthWrite:false});const clouds=[];for(let c=0;c<22;c++){let cloud=new THREE.Group();for(let j=0;j<13;j++){let p=new THREE.Mesh(new THREE.SphereGeometry(7+rnd()*9,12,8),cloudMat);p.position.set((j-6)*6+rnd()*5,rnd()*4,rnd()*12-6);p.scale.set(1.1+rnd()*.8,.45+rnd()*.35,.75+rnd()*.5);cloud.add(p)}cloud.position.set((rnd()-.5)*650,85+rnd()*50,(rnd()-.5)*650);scene.add(cloud);clouds.push(cloud)}
 
 // particles rain
 const rainGeo=new THREE.BufferGeometry();const rainArr=new Float32Array(900*3);for(let i=0;i<rainArr.length;i+=3){rainArr[i]=(rnd()-.5)*180;rainArr[i+1]=rnd()*90;rainArr[i+2]=(rnd()-.5)*180}rainGeo.setAttribute('position',new THREE.BufferAttribute(rainArr,3));const rain=new THREE.Points(rainGeo,new THREE.PointsMaterial({color:0xbfd0c8,size:.12,transparent:true,opacity:.45}));scene.add(rain);
@@ -73,8 +142,8 @@ function showToast(t){let el=document.querySelector('#toast');el.textContent=t;e
 
 const clock=new THREE.Clock();
 function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
-// ocean waves
-const op=oceanGeo.attributes.position;for(let i=0;i<op.count;i++){let x=op.getX(i),z=op.getZ(i);op.setY(i,Math.sin(x*.018+t*.7)*.22+Math.cos(z*.024+t*.55)*.16)}op.needsUpdate=true;
+// ocean waves and shifting highlights
+ ocean.material.uniforms.time.value=t;
 // move camera
 camera.rotation.set(pitch,yaw,0);let forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));let right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));let move=new THREE.Vector3();let sx=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.x,sz=(keys.KeyW?1:0)-(keys.KeyS?1:0)-joy.y;move.addScaledVector(right,sx).addScaledVector(forward,-sz);if(move.length()>1)move.normalize();let sprint=(keys.ShiftLeft||keys.ShiftRight)&&stamina>2&&move.length()>.1;let speed=sprint?16:7;if(move.length())stamina=Math.max(0,stamina-dt*(sprint?7:0));else stamina=Math.min(100,stamina+dt*3);camera.position.addScaledVector(move,speed*dt);
 let ground=islandHeight(camera.position.x,camera.position.z)+2.05;if(!onGround||camera.position.y>ground){velocityY-=16*dt;camera.position.y+=velocityY*dt;if(camera.position.y<=ground){camera.position.y=ground;velocityY=0;onGround=true}else onGround=false}else{camera.position.y=ground}
